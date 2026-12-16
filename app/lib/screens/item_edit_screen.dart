@@ -2,20 +2,32 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:pattern_formatter/pattern_formatter.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../theme/app_theme.dart';
 import '../widgets/location_picker_dialog.dart';
+import '../widgets/recall_widgets.dart';
+import 'labels_screen.dart';
 
 class ItemEditScreen extends StatefulWidget {
-  const ItemEditScreen({super.key, required this.api, this.item, this.initialLocationId});
+  const ItemEditScreen({
+    super.key,
+    required this.api,
+    this.item,
+    this.initialLocationId,
+    this.initialWishlist = false,
+    this.initialConsumable = false,
+  });
 
   final Api api;
   final Item? item;
   final int? initialLocationId;
+  final bool initialWishlist;
+  final bool initialConsumable;
 
   @override
   State<ItemEditScreen> createState() => _ItemEditScreenState();
@@ -48,21 +60,24 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
   void initState() {
     super.initState();
     final item = widget.item;
-    _name = TextEditingController(text: item?.name);
-    _description = TextEditingController(text: item?.description);
     final nf = NumberFormat('#,###');
     final priceFmt = NumberFormat('#,##0.##');
+
+    _name = TextEditingController(text: item?.name);
+    _description = TextEditingController(text: item?.description);
     _quantity = TextEditingController(text: nf.format(item?.quantity ?? 1));
     _serial = TextEditingController(text: item?.serialNumber);
-    _price = TextEditingController(text: item?.purchasePrice != null ? priceFmt.format(item!.purchasePrice) : null);
+    _price = TextEditingController(
+      text: item?.purchasePrice != null ? priceFmt.format(item!.purchasePrice) : null,
+    );
     _from = TextEditingController(text: item?.purchasedFrom);
     _notes = TextEditingController(text: item?.notes);
     _minQuantity = TextEditingController(text: item != null ? item.minQuantity.toString() : '1');
     _purchaseDate = item?.purchaseDate == null ? null : DateTime.tryParse(item!.purchaseDate!);
     _warrantyUntil = item?.warrantyUntil == null ? null : DateTime.tryParse(item!.warrantyUntil!);
     _locationId = item?.locationId ?? widget.initialLocationId;
-    _isWishlist = item?.isWishlist ?? false;
-    _isConsumable = item?.isConsumable ?? false;
+    _isWishlist = item?.isWishlist ?? widget.initialWishlist;
+    _isConsumable = item?.isConsumable ?? widget.initialConsumable;
     _labelIds.addAll(item?.labelIds ?? const []);
     _loadOptions();
   }
@@ -82,7 +97,8 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
 
   Future<void> _loadOptions() async {
     try {
-      final results = await Future.wait([widget.api.locations(), widget.api.labels()]);
+      final results = await Future.wait<Object>([widget.api.locations(), widget.api.labels()]);
+      if (!mounted) return;
       setState(() {
         _locations = results[0] as List<Location>;
         _labels = results[1] as List<Label>;
@@ -115,21 +131,24 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
       'min_quantity': _isConsumable ? (int.tryParse(_minQuantity.text.replaceAll(',', '')) ?? 0) : 0,
     };
     try {
+      int itemId;
       if (widget.item == null) {
-        final item = await widget.api.createItem(body);
-        for (final photo in _newPhotos) {
-          try {
-            await widget.api.uploadPhoto(
-              item.id,
-              await photo.readAsBytes(),
-              photo.mimeType ?? 'image/jpeg',
-            );
-          } catch (e) {
-            debugPrint('Failed to upload photo: $e');
-          }
-        }
+        final created = await widget.api.createItem(body);
+        itemId = created.id;
       } else {
         await widget.api.updateItem(widget.item!.id, body);
+        itemId = widget.item!.id;
+      }
+      for (final photo in _newPhotos) {
+        try {
+          await widget.api.uploadPhoto(
+            itemId,
+            await photo.readAsBytes(),
+            photo.mimeType ?? 'image/jpeg',
+          );
+        } catch (e) {
+          debugPrint('Failed to upload photo: $e');
+        }
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -142,30 +161,21 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
 
   Widget _dateField(String label, DateTime? value, ValueChanged<DateTime?> onChanged) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6.0),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
-          ),
-          const SizedBox(height: 8),
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+          const SizedBox(height: 6),
           TextFormField(
             key: ValueKey(value),
             initialValue: value == null ? '' : DateFormat('yyyy-MM-dd').format(value),
             readOnly: true,
             decoration: InputDecoration(
               hintText: 'Select date',
-              border: const OutlineInputBorder(
-                borderRadius: BorderRadius.all(Radius.circular(12)),
-              ),
-              prefixIcon: const Icon(Icons.calendar_today),
+              prefixIcon: const Icon(Icons.calendar_today_outlined, size: 20),
               suffixIcon: value != null
-                  ? IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () => onChanged(null),
-                    )
+                  ? IconButton(icon: const Icon(Icons.clear_rounded), onPressed: () => onChanged(null))
                   : null,
             ),
             onTap: () async {
@@ -187,11 +197,8 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
-        ),
-        const SizedBox(height: 8),
+        Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+        const SizedBox(height: 6),
         child,
       ],
     );
@@ -200,146 +207,141 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
   void _showAddPhotoBottomSheet() {
     showModalBottomSheet(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SheetDragHandle(),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text('Add Photos', style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take photo (Camera)'),
+              onTap: () async {
+                Navigator.pop(context);
+                final picked = await ImagePicker().pickImage(
+                  source: ImageSource.camera,
+                  maxWidth: 1600,
+                  imageQuality: 82,
+                );
+                if (picked != null && mounted) {
+                  setState(() => _newPhotos.add(picked));
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from gallery'),
+              onTap: () async {
+                Navigator.pop(context);
+                final picked = await ImagePicker().pickMultiImage(maxWidth: 1600, imageQuality: 82);
+                if (picked.isNotEmpty && mounted) {
+                  setState(() => _newPhotos.addAll(picked));
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+          ],
+        ),
       ),
-      builder: (context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
-              Container(
-                width: 32,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  'Add Photo',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              const SizedBox(height: 12),
-              ListTile(
-                leading: const Icon(Icons.photo_camera_outlined),
-                title: const Text('Take photo (Camera)'),
-                onTap: () async {
-                  Navigator.pop(context);
-                  final picked = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 80);
-                  if (picked != null) {
-                    setState(() => _newPhotos.add(picked));
-                  }
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('Choose from gallery'),
-                onTap: () async {
-                  Navigator.pop(context);
-                  final picked = await ImagePicker().pickMultiImage(imageQuality: 80);
-                  if (picked.isNotEmpty) {
-                    setState(() => _newPhotos.addAll(picked));
-                  }
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final cs = context.cs;
+    final sem = context.semantic;
     return Scaffold(
       appBar: AppBar(title: Text(widget.item == null ? 'New item' : 'Edit item')),
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
           children: [
-            if (widget.item == null) ...[
-              SizedBox(
-                height: 100,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    ..._newPhotos.map((p) => Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: Stack(
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(12),
-                                child: kIsWeb
-                                    ? Image.network(p.path, width: 100, height: 100, fit: BoxFit.cover)
-                                    : Image.file(File(p.path), width: 100, height: 100, fit: BoxFit.cover),
-                              ),
-                              Positioned(
-                                top: 4,
-                                right: 4,
-                                child: Material(
-                                  color: Colors.black54,
-                                  shape: const CircleBorder(),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    onTap: () => setState(() => _newPhotos.remove(p)),
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(3),
-                                      child: Icon(Icons.close, color: Colors.white, size: 12),
-                                    ),
-                                  ),
+            // Photo strip (available on both create & edit to queue new photos)
+            SizedBox(
+              height: 98,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  ..._newPhotos.map(
+                    (p) => Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: Stack(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: kIsWeb
+                                ? Image.network(p.path, width: 98, height: 98, fit: BoxFit.cover)
+                                : Image.file(File(p.path), width: 98, height: 98, fit: BoxFit.cover),
+                          ),
+                          Positioned(
+                            top: 5,
+                            right: 5,
+                            child: Material(
+                              color: Colors.black54,
+                              shape: const CircleBorder(),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => setState(() => _newPhotos.remove(p)),
+                                child: const Padding(
+                                  padding: EdgeInsets.all(4),
+                                  child: Icon(Icons.close_rounded, color: Colors.white, size: 13),
                                 ),
                               ),
-                            ],
+                            ),
                           ),
-                        )),
-                    InkWell(
-                      onTap: _showAddPhotoBottomSheet,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        width: 100,
-                        height: 100,
-                        decoration: BoxDecoration(
-                          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(Icons.add_a_photo_outlined, color: Theme.of(context).colorScheme.primary),
+                        ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  InkWell(
+                    onTap: _showAddPhotoBottomSheet,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      width: 98,
+                      height: 98,
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerLowest,
+                        border: Border.all(color: sem.cardBorder),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.add_a_photo_outlined, color: cs.primary),
+                          const SizedBox(height: 4),
+                          Text('Add Photo', style: TextStyle(fontSize: 11.5, color: cs.primary, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 16),
-            ],
+            ),
+            const SizedBox(height: 18),
+
             _buildField(
               'Name *',
               TextFormField(
                 controller: _name,
-                decoration: const InputDecoration(
-                  hintText: 'Enter name',
-                ),
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(hintText: 'e.g. Makita Cordless Drill'),
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Name is required' : null,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             _buildField(
               'Description',
               TextFormField(
                 controller: _description,
-                decoration: const InputDecoration(
-                  hintText: 'Enter description',
-                ),
+                decoration: const InputDecoration(hintText: 'Color, model, specs, or quick summary'),
                 maxLines: 2,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
@@ -349,9 +351,7 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
                       controller: _quantity,
                       keyboardType: TextInputType.number,
                       inputFormatters: [ThousandsFormatter()],
-                      decoration: const InputDecoration(
-                        hintText: '1',
-                      ),
+                      decoration: const InputDecoration(hintText: '1'),
                     ),
                   ),
                 ),
@@ -361,15 +361,13 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
                     'Serial number',
                     TextFormField(
                       controller: _serial,
-                      decoration: const InputDecoration(
-                        hintText: 'Serial',
-                      ),
+                      decoration: const InputDecoration(hintText: 'Optional'),
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             _buildField(
               'Location',
               TextFormField(
@@ -378,12 +376,13 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
                 initialValue: _locationId == null ? 'No location' : _locations.pathFor(_locationId),
                 decoration: InputDecoration(
                   hintText: 'Select location',
+                  prefixIcon: const Icon(Icons.place_outlined, size: 20),
                   suffixIcon: _locationId != null
                       ? IconButton(
-                          icon: const Icon(Icons.clear),
+                          icon: const Icon(Icons.clear_rounded),
                           onPressed: () => setState(() => _locationId = null),
                         )
-                      : const Icon(Icons.arrow_drop_down),
+                      : const Icon(Icons.arrow_drop_down_rounded),
                 ),
                 onTap: () async {
                   final id = await showLocationPicker(
@@ -397,29 +396,27 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
                 },
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 18),
+
             Card(
-              elevation: 0,
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               child: Column(
                 children: [
                   SwitchListTile(
-                    title: const Text('Wishlist item'),
-                    subtitle: const Text('Planning to buy — keep on shopping list'),
-                    secondary: const Icon(Icons.bookmark_outline),
+                    title: const Text('Wishlist item', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Planning to buy — keep on wishlist instead of owned'),
+                    secondary: Icon(Icons.bookmark_outline_rounded, color: sem.wishlist),
                     value: _isWishlist,
                     onChanged: (val) => setState(() => _isWishlist = val),
                   ),
-                  const Divider(height: 1),
+                  const Divider(),
                   SwitchListTile(
-                    title: const Text('Consumable supply'),
-                    subtitle: const Text('Hooks, cables, tape, batteries — track stock level'),
-                    secondary: const Icon(Icons.inventory_outlined),
+                    title: const Text('Consumable supply', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Batteries, tape, filters — track stock with low alerts'),
+                    secondary: Icon(Icons.inventory_outlined, color: cs.primary),
                     value: _isConsumable,
                     onChanged: (val) => setState(() => _isConsumable = val),
                   ),
-                  if (_isConsumable) ...[
+                  if (_isConsumable)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       child: _buildField(
@@ -430,54 +427,60 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
                           inputFormatters: [ThousandsFormatter()],
                           decoration: const InputDecoration(
                             hintText: '1',
-                            helperText: 'Show low stock warning when quantity is at or below this value',
+                            helperText: 'Warn when quantity is at or below this number',
                           ),
                         ),
                       ),
                     ),
-                  ],
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+
             if (_labels.isNotEmpty) ...[
+              const SizedBox(height: 18),
               Text(
-                'Labels',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
+                'LABELS',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.9,
+                  color: cs.onSurfaceVariant,
+                ),
               ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: _labels
-                    .map(
-                      (l) => FilterChip(
-                        label: Text(l.name),
-                        selected: _labelIds.contains(l.id),
-                        onSelected: (sel) => setState(() {
-                          if (sel) {
-                            _labelIds.add(l.id);
-                          } else {
-                            _labelIds.remove(l.id);
-                          }
-                        }),
-                      ),
-                    )
-                    .toList(),
+                children: _labels.map((l) {
+                  final selected = _labelIds.contains(l.id);
+                  final swatch = colorFromHex(l.color) ?? cs.primary;
+                  return FilterChip(
+                    label: Text(l.name),
+                    selected: selected,
+                    avatar: CircleAvatar(radius: 5, backgroundColor: swatch),
+                    onSelected: (sel) => setState(() {
+                      if (sel) {
+                        _labelIds.add(l.id);
+                      } else {
+                        _labelIds.remove(l.id);
+                      }
+                    }),
+                  );
+                }).toList(),
               ),
-              const SizedBox(height: 16),
             ],
+
+            const SizedBox(height: 20),
             Text(
-              'Purchase & warranty',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.bold,
-                  ),
+              'PURCHASE & WARRANTY',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.9,
+                color: cs.onSurfaceVariant,
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
@@ -487,9 +490,7 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
                       controller: _price,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       inputFormatters: [ThousandsFormatter(allowFraction: true)],
-                      decoration: const InputDecoration(
-                        hintText: '0.00',
-                      ),
+                      decoration: const InputDecoration(hintText: '0.00'),
                     ),
                   ),
                 ),
@@ -499,9 +500,7 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
                     'Purchased from',
                     TextFormField(
                       controller: _from,
-                      decoration: const InputDecoration(
-                        hintText: 'Store name',
-                      ),
+                      decoration: const InputDecoration(hintText: 'Store / website'),
                     ),
                   ),
                 ),
@@ -510,14 +509,12 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
             const SizedBox(height: 6),
             _dateField('Purchase date', _purchaseDate, (v) => setState(() => _purchaseDate = v)),
             _dateField('Warranty until', _warrantyUntil, (v) => setState(() => _warrantyUntil = v)),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             _buildField(
               'Notes',
               TextFormField(
                 controller: _notes,
-                decoration: const InputDecoration(
-                  hintText: 'Additional notes',
-                ),
+                decoration: const InputDecoration(hintText: 'Additional care tips, accessories included…'),
                 maxLines: 3,
               ),
             ),
@@ -525,19 +522,13 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
             FilledButton.icon(
               onPressed: _busy ? null : _save,
               icon: _busy
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  ? SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: cs.onPrimary),
                     )
-                  : const Icon(Icons.save),
+                  : const Icon(Icons.check_rounded),
               label: Text(widget.item == null ? 'Create item' : 'Save changes'),
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
             ),
           ],
         ),
@@ -545,5 +536,3 @@ class _ItemEditScreenState extends State<ItemEditScreen> {
     );
   }
 }
-
-

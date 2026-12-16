@@ -2,19 +2,24 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../refresh_bus.dart';
+import '../theme/app_theme.dart';
 import '../widgets/location_picker_dialog.dart';
+import '../widgets/recall_widgets.dart';
 import 'items_screen.dart';
 
 class LocationsScreen extends StatefulWidget {
-  const LocationsScreen({super.key, required this.api});
+  const LocationsScreen({super.key, required this.api, this.refreshBus});
 
   final Api api;
+  final RecallRefreshBus? refreshBus;
 
   @override
   State<LocationsScreen> createState() => _LocationsScreenState();
 }
 
 class _LocationsScreenState extends State<LocationsScreen> {
+  final _search = TextEditingController();
   List<Location> _locations = [];
   bool _loading = true;
   String? _error;
@@ -22,21 +27,39 @@ class _LocationsScreenState extends State<LocationsScreen> {
   @override
   void initState() {
     super.initState();
+    widget.refreshBus?.addListener(_onBusChanged);
+    _search.addListener(() {
+      if (mounted) setState(() {});
+    });
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    widget.refreshBus?.removeListener(_onBusChanged);
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _onBusChanged() => _load(silent: true);
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final locations = await widget.api.locations();
+      if (!mounted) return;
       setState(() {
         _locations = locations;
         _loading = false;
+        _error = null;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = apiErrorMessage(e);
         _loading = false;
@@ -62,17 +85,19 @@ class _LocationsScreenState extends State<LocationsScreen> {
                   TextField(
                     controller: name,
                     autofocus: true,
+                    textCapitalization: TextCapitalization.words,
                     decoration: const InputDecoration(
                       labelText: 'Name *',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                      hintText: 'e.g. Garage, Top Shelf, Cable Box',
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: description,
+                    maxLines: 2,
                     decoration: const InputDecoration(
                       labelText: 'Description',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                      hintText: 'Optional note about what lives here',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -82,13 +107,12 @@ class _LocationsScreenState extends State<LocationsScreen> {
                     initialValue: parent == null ? 'Top level' : _locations.pathFor(parent),
                     decoration: InputDecoration(
                       labelText: 'Inside',
-                      border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
                       suffixIcon: parent != null
                           ? IconButton(
-                              icon: const Icon(Icons.clear),
+                              icon: const Icon(Icons.clear_rounded),
                               onPressed: () => setDialogState(() => parent = null),
                             )
-                          : const Icon(Icons.arrow_drop_down),
+                          : const Icon(Icons.arrow_drop_down_rounded),
                     ),
                     onTap: () async {
                       final id = await showLocationPicker(
@@ -124,6 +148,7 @@ class _LocationsScreenState extends State<LocationsScreen> {
         } else {
           await widget.api.updateLocation(existing.id, body);
         }
+        widget.refreshBus?.notifyDataChanged();
         await _load();
       } catch (e) {
         if (mounted) {
@@ -142,16 +167,14 @@ class _LocationsScreenState extends State<LocationsScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Delete Location'),
         content: Text(
-            'Delete "${location.name}"? Items inside keep existing but lose this location; child locations move to top level.'),
+          'Delete "${location.name}"? Items inside remain in your inventory without a location, and child locations move to top level.',
+        ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
+              backgroundColor: context.cs.error,
+              foregroundColor: context.cs.onError,
             ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete'),
@@ -162,6 +185,7 @@ class _LocationsScreenState extends State<LocationsScreen> {
     if (ok != true) return;
     try {
       await widget.api.deleteLocation(location.id);
+      widget.refreshBus?.notifyDataChanged();
       await _load();
     } catch (e) {
       if (mounted) {
@@ -172,81 +196,216 @@ class _LocationsScreenState extends State<LocationsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _locations.buildTree();
+    final cs = context.cs;
+    final query = _search.text.trim().toLowerCase();
+    final fullTree = _locations.buildTree();
+    final rows = query.isEmpty
+        ? fullTree
+        : fullTree.where((row) {
+            final path = _locations.pathFor(row.$1.id).toLowerCase();
+            final desc = (row.$1.description ?? '').toLowerCase();
+            return path.contains(query) || desc.contains(query);
+          }).toList();
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Locations'), automaticallyImplyLeading: false),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(_error!),
-                      const SizedBox(height: 12),
-                      FilledButton.tonal(
-                        onPressed: _load,
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: _locations.isEmpty
-                      ? ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          children: [
-                            SizedBox(
-                              height: MediaQuery.of(context).size.height * 0.6,
-                              child: const Center(
-                                child: Text('No locations yet — tap + to add "Garage", "Office"…'),
-                              ),
-                            ),
-                          ],
+      appBar: AppBar(
+        title: const Text('Locations'),
+        automaticallyImplyLeading: false,
+      ),
+      body: Column(
+        children: [
+          if (_locations.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: TextField(
+                controller: _search,
+                decoration: InputDecoration(
+                  hintText: 'Filter rooms, shelves, containers…',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _search.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear_rounded),
+                          onPressed: () => _search.clear(),
                         )
-                      : ListView.builder(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          itemCount: rows.length,
-                          itemBuilder: (context, i) {
-                            final (location, depth) = rows[i];
-                            return ListTile(
-                              dense: true,
-                              visualDensity: VisualDensity.compact,
-                              contentPadding: EdgeInsets.only(left: 16.0 + depth * 24, right: 8),
-                              leading: Icon(depth == 0 ? Icons.home_work_outlined : Icons.subdirectory_arrow_right),
-                              title: Text(location.name),
-                              subtitle: Text('${location.itemCount} item${location.itemCount == 1 ? '' : 's'}'),
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => ItemsScreen(api: widget.api, fixedLocation: location),
-                                ),
-                              ),
-                              trailing: PopupMenuButton<String>(
-                                onSelected: (v) {
-                                  switch (v) {
-                                    case 'add-child':
-                                      _edit(parentId: location.id);
-                                    case 'edit':
-                                      _edit(existing: location);
-                                    case 'delete':
-                                      _delete(location);
-                                  }
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(value: 'add-child', child: Text('Add sub-location')),
-                                  PopupMenuItem(value: 'edit', child: Text('Edit')),
-                                  PopupMenuItem(value: 'delete', child: Text('Delete')),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
+                      : null,
                 ),
-      floatingActionButton: FloatingActionButton(
+              ),
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? ErrorRetryView(message: _error!, onRetry: _load)
+                    : RefreshIndicator(
+                        onRefresh: _load,
+                        child: _locations.isEmpty
+                            ? ListView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                children: [
+                                  SizedBox(
+                                    height: MediaQuery.sizeOf(context).height * 0.58,
+                                    child: EmptyStateView(
+                                      icon: Icons.shelves,
+                                      title: 'Map your spaces',
+                                      subtitle:
+                                          'Create rooms, closets, shelves, or storage bins so you always know where everything lives.',
+                                      actionLabel: 'Add location',
+                                      onAction: () => _edit(),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : rows.isEmpty
+                                ? const EmptyStateView(
+                                    icon: Icons.search_off_rounded,
+                                    title: 'No matching locations',
+                                    subtitle: 'Try a different room or shelf name.',
+                                  )
+                                : ListView.separated(
+                                    physics: const AlwaysScrollableScrollPhysics(),
+                                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+                                    itemCount: rows.length,
+                                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                                    itemBuilder: (context, i) {
+                                      final (location, depth) = rows[i];
+                                      final directCount = location.itemCount;
+                                      final totalCount = _locations.recursiveItemCount(location.id);
+                                      final hasSubItems = totalCount > directCount;
+
+                                      return Padding(
+                                        padding: EdgeInsets.only(left: (depth * 18.0).clamp(0.0, 54.0)),
+                                        child: Card(
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(18),
+                                            onTap: () async {
+                                              await Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) => ItemsScreen(
+                                                    api: widget.api,
+                                                    fixedLocation: location,
+                                                    refreshBus: widget.refreshBus,
+                                                  ),
+                                                ),
+                                              );
+                                              _load(silent: true);
+                                            },
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                              child: Row(
+                                                children: [
+                                                  Container(
+                                                    width: 40,
+                                                    height: 40,
+                                                    decoration: BoxDecoration(
+                                                      color: depth == 0
+                                                          ? cs.primaryContainer
+                                                          : cs.surfaceContainerHigh,
+                                                      borderRadius: BorderRadius.circular(12),
+                                                    ),
+                                                    child: Icon(
+                                                      depth == 0
+                                                          ? Icons.home_work_outlined
+                                                          : Icons.subdirectory_arrow_right_rounded,
+                                                      size: 20,
+                                                      color: depth == 0 ? cs.primary : cs.onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 12),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        Text(
+                                                          location.name,
+                                                          style: context.tt.titleSmall?.copyWith(
+                                                            fontWeight: FontWeight.w700,
+                                                          ),
+                                                        ),
+                                                        if (location.description?.isNotEmpty == true) ...[
+                                                          const SizedBox(height: 2),
+                                                          Text(
+                                                            location.description!,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: context.tt.bodySmall?.copyWith(
+                                                              color: cs.onSurfaceVariant,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                        const SizedBox(height: 4),
+                                                        Text(
+                                                          hasSubItems
+                                                              ? '$directCount here · $totalCount total with sub-locations'
+                                                              : '$directCount item${directCount == 1 ? '' : 's'}',
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            color: cs.onSurfaceVariant,
+                                                            fontWeight: FontWeight.w500,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  PopupMenuButton<String>(
+                                                    icon: Icon(Icons.more_vert_rounded, color: cs.onSurfaceVariant),
+                                                    onSelected: (v) {
+                                                      switch (v) {
+                                                        case 'add-child':
+                                                          _edit(parentId: location.id);
+                                                        case 'edit':
+                                                          _edit(existing: location);
+                                                        case 'delete':
+                                                          _delete(location);
+                                                      }
+                                                    },
+                                                    itemBuilder: (_) => const [
+                                                      PopupMenuItem(
+                                                        value: 'add-child',
+                                                        child: ListTile(
+                                                          dense: true,
+                                                          contentPadding: EdgeInsets.zero,
+                                                          leading: Icon(Icons.add_box_outlined, size: 20),
+                                                          title: Text('Add sub-location'),
+                                                        ),
+                                                      ),
+                                                      PopupMenuItem(
+                                                        value: 'edit',
+                                                        child: ListTile(
+                                                          dense: true,
+                                                          contentPadding: EdgeInsets.zero,
+                                                          leading: Icon(Icons.edit_outlined, size: 20),
+                                                          title: Text('Edit'),
+                                                        ),
+                                                      ),
+                                                      PopupMenuItem(
+                                                        value: 'delete',
+                                                        child: ListTile(
+                                                          dense: true,
+                                                          contentPadding: EdgeInsets.zero,
+                                                          leading: Icon(Icons.delete_outline, size: 20),
+                                                          title: Text('Delete'),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                      ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'locations_fab',
         onPressed: () => _edit(),
-        child: const Icon(Icons.add),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('Location'),
       ),
     );
   }

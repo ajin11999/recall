@@ -1,5 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'preferences.dart';
+
 class Session {
   Session({required this.baseUrl, required this.token});
 
@@ -22,10 +24,13 @@ class Session {
   Future<void> save() async {
     await _storage.write(key: 'baseUrl', value: baseUrl);
     await _storage.write(key: 'token', value: token);
+    await AppPreferences.setLastServerUrl(baseUrl);
   }
 
   static Future<void> clear() async {
-    await _storage.delete(key: 'baseUrl');
-    await _storage.delete(key: 'token');
+    try {
+      await _storage.delete(key: 'baseUrl');
+      await _storage.delete(key: 'token');
+    } catch (_) {}
   }
 }

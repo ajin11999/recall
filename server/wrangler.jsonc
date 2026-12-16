@@ -18,5 +18,8 @@
       "binding": "PHOTOS",
       "bucket_name": "recall-photos"
     }
-  ]
+  ],
+  "ai": {
+    "binding": "AI"
+  }
 }

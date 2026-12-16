@@ -1,23 +1,24 @@
 import 'package:flutter/material.dart';
+
 import '../models.dart';
+import '../theme/app_theme.dart';
+import 'recall_widgets.dart';
 
 Future<int?> showLocationPicker({
   required BuildContext context,
   required List<Location> locations,
   int? initialLocationId,
   bool allowClear = true,
-  int? excludeLocationId, // Don't allow selecting this location or its children (for parent selection)
+  int? excludeLocationId,
 }) async {
   return showModalBottomSheet<int?>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     builder: (context) => Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
-      ),
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.7,
+        height: MediaQuery.of(context).size.height * 0.72,
         child: _LocationPickerSheet(
           locations: locations,
           initialLocationId: initialLocationId,
@@ -54,7 +55,7 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
   @override
   void initState() {
     super.initState();
-    Set<int> excludedIds = {};
+    final excludedIds = <int>{};
     if (widget.excludeLocationId != null) {
       void walk(int id) {
         if (!excludedIds.add(id)) return;
@@ -62,6 +63,7 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
           walk(l.id);
         }
       }
+
       walk(widget.excludeLocationId!);
     }
 
@@ -89,58 +91,77 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = context.cs;
     return Column(
       children: [
+        const SheetDragHandle(),
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(20, 4, 12, 12),
           child: Row(
             children: [
               Expanded(
                 child: Text(
                   'Select Location',
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.close),
+                icon: const Icon(Icons.close_rounded),
                 onPressed: () => Navigator.pop(context),
               ),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
           child: TextField(
             controller: _searchController,
-            decoration: InputDecoration(
-              hintText: 'Search location...',
-              prefixIcon: const Icon(Icons.search),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              contentPadding: EdgeInsets.zero,
+            decoration: const InputDecoration(
+              hintText: 'Search rooms, shelves, boxes…',
+              prefixIcon: Icon(Icons.search_rounded),
             ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Expanded(
           child: ListView.builder(
+            padding: const EdgeInsets.only(bottom: 20),
             itemCount: _filteredTree.length + (widget.allowClear ? 1 : 0),
             itemBuilder: (context, i) {
               if (widget.allowClear && i == 0) {
+                final selected = widget.initialLocationId == null;
                 return ListTile(
-                  leading: const Icon(Icons.clear),
-                  title: const Text('No location / Top level', style: TextStyle(fontStyle: FontStyle.italic)),
-                  trailing: widget.initialLocationId == null ? const Icon(Icons.check) : null,
+                  leading: Icon(Icons.layers_clear_outlined, color: cs.onSurfaceVariant),
+                  title: Text(
+                    'No location / Top level',
+                    style: TextStyle(
+                      fontStyle: FontStyle.italic,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  trailing: selected ? Icon(Icons.check_circle_rounded, color: cs.primary) : null,
                   onTap: () => Navigator.pop(context, -1),
                 );
               }
               final idx = widget.allowClear ? i - 1 : i;
-              final (location, _) = _filteredTree[idx];
+              final (location, depth) = _filteredTree[idx];
               final path = widget.locations.pathFor(location.id);
+              final selected = location.id == widget.initialLocationId;
               return ListTile(
-                title: Text(path),
-                trailing: location.id == widget.initialLocationId ? const Icon(Icons.check) : null,
+                contentPadding: EdgeInsets.only(left: 20.0 + (depth * 14.0).clamp(0.0, 48.0), right: 20),
+                leading: Icon(
+                  depth == 0 ? Icons.home_work_outlined : Icons.subdirectory_arrow_right_rounded,
+                  size: 20,
+                  color: selected ? cs.primary : cs.onSurfaceVariant,
+                ),
+                title: Text(
+                  location.name,
+                  style: TextStyle(fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
+                ),
+                subtitle: depth > 0
+                    ? Text(path, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))
+                    : null,
+                trailing: selected ? Icon(Icons.check_circle_rounded, color: cs.primary) : null,
                 onTap: () => Navigator.pop(context, location.id),
               );
             },

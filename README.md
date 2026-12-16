@@ -1,24 +1,33 @@
 # Recall
 
-<img src="./app/assets/images/logo.jpg" alt="Recall Logo" width="100"/>
+<img src="./app/assets/images/logo.jpg" alt="Recall Logo" width="110" style="border-radius: 24px;"/>
 
-*anti-consumerism app*
+*Own less. Know more. Keep it lasting.*
 
-**Vibe coded with Gemini ✨**
+**Philosophy:** Recall is an anti-consumerism companion. By keeping track of what you already own, organizing where everything lives, archiving paper product manuals so you don't discard products just because you forgot how to operate them, and caring for your belongings with timely maintenance reminders, you make what you own last longer and avoid unnecessary purchases. The logo reflects this anti-consumerism stance.
 
-**Philosophy:** This app is intended to help you reduce your consumerism traits. By keeping track of what you own, taking care of your items, and being aware of your inventory, you can avoid unnecessary purchases. The logo reflects this anti-consumerism stance.
+- **`server/`** — Cloudflare Worker (Hono + TypeScript), D1 (SQLite) for inventory & manuals, R2 for item photos & scanned manual pages, plus optional AI vision/translation (Cloudflare Workers AI free tier, Gemini API, or OpenAI-compatible API).
+- **`app/`** — Flutter client (Android + Web) with Light/Dark editorial theme, on-device Android ML Kit OCR, rich Markdown manual reader & editor, and local maintenance notifications.
 
-Personal physical-asset inventory: track tools, ladders, electronics, peripherals, and appliances — with photos, purchase/warranty info, and maintenance schedules that notify your phone.
+## Features
 
-- **`server/`** — Cloudflare Worker (Hono + TypeScript), D1 (SQLite) for data, R2 for photos. Runs entirely on Cloudflare's free tier.
-- **`app/`** — Flutter client (Android + web). Local notifications for upcoming maintenance.
+- **Personal Inventory & Wishlist** — Track owned items, consumables with quick stock steppers & low-stock alerts, serial numbers, warranties, and an intentional wishlist.
+- **True Recall Natural Search** — Search naturally with queries like `drill in garage #tools` or filter by location (including sub-locations), labels, manuals, and archived items.
+- **Manual Books Database** — Never lose a paper user manual again:
+  - Photograph paper manual pages directly with your camera or import from gallery.
+  - Original high-resolution scans are archived in R2 with a pinch-to-zoom page flipbook.
+  - **OCR + Translate + Beautify to Markdown**: Extract instructions, button legends, safety warnings, and specs into clean, searchable Markdown — translated into your preferred language (powered by Cloudflare Workers AI, Gemini Vision, OpenAI-compatible Vision, or offline Android ML Kit OCR + local Markdown formatter).
+  - Full-text search across manual titles, brands, model numbers, linked items, and Markdown instructions.
+  - Link manuals directly to items in your inventory or keep standalone manuals.
+- **Spatial Locations** — Nested rooms, shelves, drawers, and containers with recursive item counts.
+- **Care & Maintenance Reminders** — Recurring maintenance schedules with local phone notifications and completion history logs with cost tracking.
 
 ## Server
 
 ```sh
 cd server
 npm install
-npm run migrate:local          # apply D1 migrations locally
+npm run migrate:local          # apply D1 migrations locally (0001–0005)
 npm run dev                    # wrangler dev on http://localhost:8787
 ```
 
@@ -36,115 +45,87 @@ npx wrangler secret put SESSION_SECRET   # any long random string
 npm run deploy
 ```
 
+### Optional AI Configuration (for Manual OCR, Translation & Markdown Beautification)
+
+`wrangler.jsonc` includes Cloudflare's `"ai"` binding (`@cf/meta/llama-4-scout-17b-16e-instruct`) out of the box on Cloudflare's free tier (10,000 neurons/day).
+
+For even higher accuracy on multi-page manuals, complex diagrams, and multi-language translation, you can optionally configure a Gemini or OpenAI-compatible API key as a Worker secret (provider priority: **Gemini → OpenAI-compatible → Cloudflare Workers AI → local formatter**):
+
+```sh
+# Option A: Google Gemini API (recommended, default model: gemini-2.5-flash)
+npx wrangler secret put GEMINI_API_KEY
+
+# Option B: Any OpenAI-compatible Vision endpoint
+npx wrangler secret put AI_API_KEY
+# Optional overrides in wrangler.jsonc vars or secrets: AI_BASE_URL, AI_MODEL
+```
+
 ### Redeploy
 
-To redeploy the server after making changes, run this command from the project root:
+From the project root:
 
 ```sh
 bun run server:deploy
 ```
 
-**Important:** If you've made changes to the database schema, make sure to also apply your migrations to the production database:
-
-```sh
-bun run server:migrate-remote
-```
+This applies any new D1 migrations (including `0005_manuals.sql`) to the remote database and deploys the Worker.
 
 ## API
 
-All endpoints under `/api` require `Authorization: Bearer <token>` except login.
+All endpoints under `/api` require `Authorization: Bearer <token>` except login (media GETs also accept `?token=` for image widgets).
 
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/api/auth/login` | `{password}` → `{token}` (30-day expiry) |
-| GET/POST | `/api/items` | list: `?q=&location_id=&label_id=&page=&per_page=` |
-| GET/PUT/DELETE | `/api/items/:id` | detail includes labels, photos, schedules |
+| GET | `/api/capabilities` | server version & active AI engine capabilities |
+| GET | `/api/stats` | inventory, consumables, maintenance & manuals summary |
+| GET/POST | `/api/items` | list: `?q=&location_id=&include_sublocations=&label_id=&has_manual=&sort=&page=&per_page=` |
+| GET/PUT/DELETE | `/api/items/:id` | detail includes labels, photos, schedules, linked manuals |
+| PUT | `/api/items/bulk-move`, `/bulk-archive` | chunked bulk operations |
+| POST | `/api/items/:id/consume`, `/restock`, `/mark-bought` | atomic stock adjustments & wishlist conversion |
 | GET/POST | `/api/locations`, `/api/labels` | plus PUT/DELETE `/:id` |
-| POST | `/api/items/:id/photos` | raw image body with `Content-Type: image/*`, ≤10 MB |
+| POST | `/api/items/:id/photos` | raw raster image (`image/*`, non-SVG), ≤10 MB |
 | GET/DELETE | `/api/photos/:id` | streams from R2 |
 | GET/POST | `/api/items/:id/maintenance` | schedules for an item |
 | PUT/DELETE | `/api/maintenance/:id` | |
 | POST | `/api/maintenance/:id/complete` | `{completed_at?, notes?, cost?}` — logs + advances due date |
-| GET | `/api/maintenance/:id/logs` | completion history |
+| GET | `/api/maintenance/:id/logs` | completion history (`DELETE /api/maintenance-logs/:id`) |
 | GET | `/api/maintenance-upcoming?days=60` | feed for client notification scheduling |
+| GET/POST | `/api/manuals` | list/search Manual Books: `?q=&item_id=&language=&page=&per_page=` |
+| GET/PUT/DELETE | `/api/manuals/:id` | manual detail including original scanned pages |
+| POST | `/api/manuals/:id/pages` | upload scanned manual page image to R2 (≤10 MB) |
+| PUT | `/api/manuals/:id/pages/reorder` | reorder scanned pages |
+| GET/PUT/DELETE | `/api/manual-pages/:id` | fetch page image, save OCR text, or delete page |
+| POST | `/api/manuals/:id/process` | AI Vision OCR / translate / Markdown beautifier (`vision` \| `beautify_text` \| `translate`) |
 
 ## Flutter app
 
 ```sh
 cd app
 flutter pub get
-flutter run          # Android device/emulator
+flutter run           # Android device/emulator
 flutter run -d chrome # web
 ```
 
-The server URL and password are entered on the login screen at runtime (stored in secure
-storage), so no build-time configuration is needed to point the app at your Worker.
+The server URL and password are entered on the login screen at runtime (stored in secure storage), so no build-time configuration is needed.
 
-### Deploy to Android
-
-**Quick install (debug build, no signing setup):**
+### Testing
 
 ```sh
-cd app
-flutter build apk --debug
-# installs on a connected device/emulator:
-flutter install
+# Server typecheck + unit & SQLite integration tests
+npm run server:typecheck
+npm run server:test
+
+# Flutter static analysis + unit & widget tests
+npm run app:analyze
+npm run app:test
 ```
-
-**Release build (for real installs / Play Store):**
-
-1. Generate a signing key (one time, keep this file and its passwords safe — losing it means
-   you can never publish an update to the same app under the same identity):
-
-   ```sh
-   keytool -genkey -v -keystore recall-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias recall
-   ```
-
-2. Copy `app/android/key.properties.example` to `app/android/key.properties` and fill in the
-   passwords/alias and the absolute path to the `.jks` file you just created. This file is
-   gitignored — never commit it.
-
-3. Build:
-
-   ```sh
-   cd app
-   flutter build apk --release          # single universal APK -> build/app/outputs/flutter-apk/app-release.apk
-   # or, smaller per-ABI APKs:
-   flutter build apk --release --split-per-abi
-   # or, for Play Store upload:
-   flutter build appbundle --release    # -> build/app/outputs/bundle/release/app-release.aab
-   ```
-
-   `build.gradle.kts` automatically signs the release build with `key.properties` when present,
-   falling back to the debug key otherwise.
-
-4. Install directly on a device (sideloading, no Play Store):
-
-   ```sh
-   adb install -r build/app/outputs/flutter-apk/app-release.apk
-   ```
-
-   Or transfer the APK to the phone and open it (enable "Install unknown apps" for the file
-   source first).
-
-5. To publish on the Play Store instead, upload the `.aab` from step 3 via the
-   [Play Console](https://play.google.com/console).
 
 ### Automated Release (GitHub Actions)
 
-When you tag a commit and push the tag to GitHub, a GitHub Actions workflow will automatically build the release APKs per ABI and attach them to a new GitHub Release.
+Tagging and pushing a `v*` tag automatically runs `flutter test`, builds split release APKs per ABI, and attaches them to a GitHub Release:
 
-To trigger a release:
-
-1. Create an annotated tag (e.g., `v1.0.0`):
-
-   ```sh
-   git tag -a v1.0.0 -m "Release version 1.0.0"
-   ```
-
-2. Push the tag to GitHub:
-
-   ```sh
-   git push origin v1.0.0
-   ```
-   (Or use `git push --tags` to push all local tags).
+```sh
+git tag -a v2.0.0 -m "Release v2.0.0"
+git push origin v2.0.0
+```

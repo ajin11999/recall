@@ -2,11 +2,12 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import type { App } from '../types';
+import { parsePositiveIntId, validationHook } from '../utils';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected YYYY-MM-DD');
 
 const scheduleSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1),
   notes: z.string().nullable().optional(),
   interval_days: z.number().int().min(1),
   next_due_date: isoDate.optional(),
@@ -15,21 +16,24 @@ const scheduleSchema = z.object({
 const completeSchema = z.object({
   completed_at: isoDate.optional(),
   notes: z.string().nullable().optional(),
-  cost: z.number().nullable().optional(),
+  cost: z.number().min(0).nullable().optional(),
 });
 
 /** Mounted at /api — handles /items/:id/maintenance and /maintenance/*. */
 export const maintenance = new Hono<App>()
   .get('/items/:id/maintenance', async (c) => {
+    const itemId = parsePositiveIntId(c.req.param('id'));
+    if (itemId === null) return c.json({ error: 'invalid item id' }, 400);
     const { results } = await c.env.DB.prepare(
       'SELECT * FROM maintenance_schedules WHERE item_id = ? ORDER BY next_due_date'
     )
-      .bind(Number(c.req.param('id')))
+      .bind(itemId)
       .all();
     return c.json(results);
   })
-  .post('/items/:id/maintenance', zValidator('json', scheduleSchema), async (c) => {
-    const itemId = Number(c.req.param('id'));
+  .post('/items/:id/maintenance', zValidator('json', scheduleSchema, validationHook), async (c) => {
+    const itemId = parsePositiveIntId(c.req.param('id'));
+    if (itemId === null) return c.json({ error: 'invalid item id' }, 400);
     const item = await c.env.DB.prepare('SELECT id FROM items WHERE id = ?').bind(itemId).first();
     if (!item) return c.json({ error: 'item not found' }, 404);
     const b = c.req.valid('json');
@@ -41,8 +45,9 @@ export const maintenance = new Hono<App>()
       .first();
     return c.json(row, 201);
   })
-  .put('/maintenance/:id', zValidator('json', scheduleSchema.partial()), async (c) => {
-    const id = Number(c.req.param('id'));
+  .put('/maintenance/:id', zValidator('json', scheduleSchema.partial(), validationHook), async (c) => {
+    const id = parsePositiveIntId(c.req.param('id'));
+    if (id === null) return c.json({ error: 'invalid schedule id' }, 400);
     const b = c.req.valid('json');
     const existing = await c.env.DB.prepare('SELECT * FROM maintenance_schedules WHERE id = ?')
       .bind(id)
@@ -62,14 +67,15 @@ export const maintenance = new Hono<App>()
     return c.json(row);
   })
   .delete('/maintenance/:id', async (c) => {
-    const { meta } = await c.env.DB.prepare('DELETE FROM maintenance_schedules WHERE id = ?')
-      .bind(Number(c.req.param('id')))
-      .run();
+    const id = parsePositiveIntId(c.req.param('id'));
+    if (id === null) return c.json({ error: 'invalid schedule id' }, 400);
+    const { meta } = await c.env.DB.prepare('DELETE FROM maintenance_schedules WHERE id = ?').bind(id).run();
     if (meta.changes === 0) return c.json({ error: 'not found' }, 404);
     return c.json({ ok: true });
   })
-  .post('/maintenance/:id/complete', zValidator('json', completeSchema), async (c) => {
-    const id = Number(c.req.param('id'));
+  .post('/maintenance/:id/complete', zValidator('json', completeSchema, validationHook), async (c) => {
+    const id = parsePositiveIntId(c.req.param('id'));
+    if (id === null) return c.json({ error: 'invalid schedule id' }, 400);
     const schedule = await c.env.DB.prepare('SELECT * FROM maintenance_schedules WHERE id = ?')
       .bind(id)
       .first<{ interval_days: number }>();
@@ -91,23 +97,37 @@ export const maintenance = new Hono<App>()
     return c.json(row);
   })
   .get('/maintenance/:id/logs', async (c) => {
+    const id = parsePositiveIntId(c.req.param('id'));
+    if (id === null) return c.json({ error: 'invalid schedule id' }, 400);
+    const schedule = await c.env.DB.prepare('SELECT id FROM maintenance_schedules WHERE id = ?').bind(id).first();
+    if (!schedule) return c.json({ error: 'not found' }, 404);
     const { results } = await c.env.DB.prepare(
-      'SELECT * FROM maintenance_logs WHERE schedule_id = ? ORDER BY completed_at DESC'
+      'SELECT * FROM maintenance_logs WHERE schedule_id = ? ORDER BY completed_at DESC, id DESC'
     )
-      .bind(Number(c.req.param('id')))
+      .bind(id)
       .all();
     return c.json(results);
+  })
+  .delete('/maintenance-logs/:id', async (c) => {
+    const id = parsePositiveIntId(c.req.param('id'));
+    if (id === null) return c.json({ error: 'invalid log id' }, 400);
+    const { meta } = await c.env.DB.prepare('DELETE FROM maintenance_logs WHERE id = ?').bind(id).run();
+    if (meta.changes === 0) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
   })
   .get('/maintenance-upcoming', async (c) => {
     const days = Math.min(365, Math.max(1, Number(c.req.query('days') ?? 60) || 60));
     const { results } = await c.env.DB.prepare(
-      `SELECT ms.*, i.name AS item_name
+      `SELECT ms.*,
+              i.name AS item_name,
+              i.location_id AS item_location_id,
+              (SELECT p.id FROM photos p WHERE p.item_id = i.id ORDER BY p.sort_order ASC, p.id ASC LIMIT 1) AS item_cover_photo_id
        FROM maintenance_schedules ms
        JOIN items i ON i.id = ms.item_id
        WHERE ms.next_due_date <= date('now', '+' || ? || ' days')
          AND i.is_archived = 0
          AND i.is_wishlist = 0
-       ORDER BY ms.next_due_date`
+       ORDER BY ms.next_due_date ASC, ms.id ASC`
     )
       .bind(days)
       .all();

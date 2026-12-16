@@ -2,9 +2,19 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../refresh_bus.dart';
+import '../theme/app_theme.dart';
+import '../widgets/recall_widgets.dart';
 
 const _palette = <String>[
-  '#e05d38', '#e0a838', '#7dbb42', '#38b2ac', '#4299e1', '#805ad5', '#d53f8c', '#718096',
+  '#0E6459',
+  '#2F855A',
+  '#D97706',
+  '#C85A32',
+  '#2B6CB0',
+  '#6B46C1',
+  '#B83280',
+  '#64748B',
 ];
 
 Color? colorFromHex(String? hex) {
@@ -13,9 +23,10 @@ Color? colorFromHex(String? hex) {
 }
 
 class LabelsScreen extends StatefulWidget {
-  const LabelsScreen({super.key, required this.api});
+  const LabelsScreen({super.key, required this.api, this.refreshBus});
 
   final Api api;
+  final RecallRefreshBus? refreshBus;
 
   @override
   State<LabelsScreen> createState() => _LabelsScreenState();
@@ -39,11 +50,13 @@ class _LabelsScreenState extends State<LabelsScreen> {
     });
     try {
       final labels = await widget.api.labels();
+      if (!mounted) return;
       setState(() {
         _labels = labels;
         _loading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = apiErrorMessage(e);
         _loading = false;
@@ -64,28 +77,39 @@ class _LabelsScreenState extends State<LabelsScreen> {
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   TextField(
                     controller: name,
                     autofocus: true,
                     decoration: const InputDecoration(
                       labelText: 'Name *',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                      hintText: 'e.g. Tools, Electronics, Kitchen',
                     ),
                   ),
                   const SizedBox(height: 16),
+                  Text('Color', style: context.tt.labelLarge?.copyWith(color: context.cs.onSurfaceVariant)),
+                  const SizedBox(height: 10),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 10,
+                    runSpacing: 10,
                     children: _palette
                         .map(
                           (hex) => GestureDetector(
                             onTap: () => setDialogState(() => color = hex),
-                            child: CircleAvatar(
-                              radius: 16,
-                              backgroundColor: colorFromHex(hex),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 150),
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: colorFromHex(hex),
+                                shape: BoxShape.circle,
+                                border: color == hex
+                                    ? Border.all(color: context.cs.onSurface, width: 2.5)
+                                    : null,
+                              ),
                               child: color == hex
-                                  ? const Icon(Icons.check, size: 16, color: Colors.white)
+                                  ? const Icon(Icons.check_rounded, size: 18, color: Colors.white)
                                   : null,
                             ),
                           ),
@@ -110,6 +134,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
         } else {
           await widget.api.updateLabel(existing.id, body);
         }
+        widget.refreshBus?.notifyDataChanged();
         await _load();
       } catch (e) {
         if (mounted) {
@@ -126,16 +151,13 @@ class _LabelsScreenState extends State<LabelsScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete Label'),
-        content: Text('Delete label "${label.name}"? It will be removed from all items.'),
+        content: Text('Delete label "${label.name}"? It will be detached from all items.'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
+              backgroundColor: context.cs.error,
+              foregroundColor: context.cs.onError,
             ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete'),
@@ -146,6 +168,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
     if (ok != true) return;
     try {
       await widget.api.deleteLabel(label.id);
+      widget.refreshBus?.notifyDataChanged();
       await _load();
     } catch (e) {
       if (mounted) {
@@ -161,19 +184,7 @@ class _LabelsScreenState extends State<LabelsScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(_error!),
-                      const SizedBox(height: 12),
-                      FilledButton.tonal(
-                        onPressed: _load,
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                )
+              ? ErrorRetryView(message: _error!, onRetry: _load)
               : RefreshIndicator(
                   onRefresh: _load,
                   child: _labels.isEmpty
@@ -181,37 +192,60 @@ class _LabelsScreenState extends State<LabelsScreen> {
                           physics: const AlwaysScrollableScrollPhysics(),
                           children: [
                             SizedBox(
-                              height: MediaQuery.of(context).size.height * 0.6,
-                              child: const Center(
-                                child: Text('No labels yet — tap + to add one.'),
+                              height: MediaQuery.sizeOf(context).height * 0.6,
+                              child: EmptyStateView(
+                                icon: Icons.label_outline_rounded,
+                                title: 'No labels yet',
+                                subtitle:
+                                    'Create tags like #tools, #appliances, or #camping to group items across rooms.',
+                                actionLabel: 'Create label',
+                                onAction: () => _edit(),
                               ),
                             ),
                           ],
                         )
-                      : ListView.builder(
+                      : ListView.separated(
                           physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                           itemCount: _labels.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
                           itemBuilder: (context, i) {
                             final label = _labels[i];
-                            return ListTile(
-                              leading: CircleAvatar(
-                                radius: 12,
-                                backgroundColor: colorFromHex(label.color) ?? Colors.grey,
-                              ),
-                              title: Text(label.name),
-                              subtitle: Text('${label.itemCount} item${label.itemCount == 1 ? '' : 's'}'),
-                              onTap: () => _edit(existing: label),
-                              trailing: IconButton(
-                                icon: const Icon(Icons.delete_outline),
-                                onPressed: () => _delete(label),
+                            final swatch = colorFromHex(label.color) ?? context.cs.primary;
+                            return Card(
+                              child: ListTile(
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                leading: Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: swatch.withValues(alpha: 0.16),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: swatch.withValues(alpha: 0.5)),
+                                  ),
+                                  child: Icon(Icons.tag_rounded, size: 17, color: swatch),
+                                ),
+                                title: Text(label.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                subtitle: Text(
+                                  '${label.itemCount} active item${label.itemCount == 1 ? '' : 's'}',
+                                  style: TextStyle(color: context.cs.onSurfaceVariant),
+                                ),
+                                onTap: () => _edit(existing: label),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.delete_outline_rounded),
+                                  tooltip: 'Delete label',
+                                  onPressed: () => _delete(label),
+                                ),
                               ),
                             );
                           },
                         ),
                 ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'labels_fab',
         onPressed: () => _edit(),
-        child: const Icon(Icons.add),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('Label'),
       ),
     );
   }
